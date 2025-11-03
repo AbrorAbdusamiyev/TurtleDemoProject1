@@ -1,0 +1,641 @@
+"""
+Turtlethingy.py
+
+Draw an array of perfectly aligned regular hexagons using the turtle library.
+
+Usage:
+        python Turtlethingy.py
+
+Adjust the parameters near the bottom of the file (ROWS, COLS, SIDE, ORIENTATION,
+SPACING, FILL) to change the grid size, hex side length, orientation, and spacing.
+
+Notes:
+- Use ORIENTATION='pointy' for hexagons with a point at the top. This script
+    computes centers so adjacent hexagons share sides exactly when SPACING=0.
+- SPACING adds extra pixels to each side (set >0 to create gaps between tiles).
+"""
+import turtle
+import math
+import random
+import time
+
+
+def hexagon_vertices(center_x, center_y, side, orientation='pointy'):
+    """Return list of 6 (x,y) vertices for a regular hexagon.
+
+    orientation: 'pointy' (flat sides left/right) or 'flat' (flat top/bottom)
+    """
+    verts = []
+    # For pointy-top hexagon, start angle = 30 degrees so a vertex points up-right
+    if orientation == 'pointy':
+        start_angle = math.radians(30)
+    else:
+        start_angle = 0
+
+    for i in range(6):
+        angle = start_angle + i * math.radians(60)
+        x = center_x + side * math.cos(angle)
+        y = center_y + side * math.sin(angle)
+        verts.append((x, y))
+    return verts
+
+
+def draw_hexagon(t, center_x, center_y, side, fill_color=None, orientation='pointy'):
+    verts = hexagon_vertices(center_x, center_y, side, orientation)
+    if fill_color:
+        t.fillcolor(fill_color)
+        t.begin_fill()
+    t.penup()
+    t.goto(verts[0])
+    t.pendown()
+    for x, y in verts[1:]:
+        t.goto(x, y)
+    t.goto(verts[0])
+    if fill_color:
+        t.end_fill()
+
+
+def hex_grid_centers(rows, cols, side, orientation='pointy'):
+    """Yield (x,y) centers for a rows x cols hex grid, perfectly aligned.
+
+    Uses axial staggering for pointy-top hexagons. Centers are computed so
+    adjacent hexagons share full sides.
+    Grid is returned with its center at (0,0).
+    """
+    centers = []
+    if orientation == 'pointy':
+        # horizontal distance between centers
+        w = side * math.sqrt(3)
+        h = 1.5 * side
+        # Calculate offsets to center the grid at origin
+        grid_width = w * (cols - 1) + w
+        grid_height = h * (rows - 1) + side * 2
+        x0 = - (w * (cols - 1)) / 2
+        y0 = (h * (rows - 1)) / 2
+
+        for r in range(rows):
+            for c in range(cols):
+                x = x0 + c * w + (r % 2) * (w / 2)
+                y = y0 - r * h
+                centers.append((x, y))
+    else:
+        # flat-top orientation
+        w = 1.5 * side
+        h = side * math.sqrt(3)
+        x0 = - (w * (cols - 1)) / 2
+        y0 = (h * (rows - 1)) / 2
+        for r in range(rows):
+            for c in range(cols):
+                x = x0 + c * w
+                y = y0 - r * h - (c % 2) * (h / 2)
+                centers.append((x, y))
+
+    return centers
+
+
+def draw_hex_grid(rows=5, cols=7, side=30, orientation='pointy', spacing=0, fill=False):
+    """Draw a grid of hexagons using turtle.
+
+    spacing: extra gap added between hexagon sides (in pixels). Use 0 for perfect tiling.
+    fill: whether to fill hexagons with alternating colors.
+    """
+    # Setup turtle
+    screen = turtle.Screen()
+    screen.setup(width=1200, height=800)
+    screen.title('Hexagon Grid')
+    t = turtle.Turtle()
+    t.hideturtle()
+    t.speed('fastest')
+
+    effective_side = side + spacing
+
+    centers = hex_grid_centers(rows, cols, effective_side, orientation)
+
+    colors = ('#9be7ff', '#58c1d6')
+    for i, (x, y) in enumerate(centers):
+        color = colors[i % 2] if fill else None
+        draw_hexagon(t, x, y, effective_side, fill_color=color, orientation=orientation)
+
+    # keep window open until closed
+    screen.mainloop()
+
+
+def run_physics_demo(rows=6, cols=9, side=30, orientation='pointy', spacing=0, balls_per_hex=2, omega=0.6, rotate=False):
+    """Run a simple 2D physics sim where balls move inside rotating hexagons.
+
+    balls_per_hex: how many balls to spawn inside each hexagon
+    omega: angular velocity (radians/sec) for global rotation of hex array
+    """
+    # Setup screen and turtle for fast drawing
+    screen = turtle.Screen()
+    screen.setup(width=1200, height=800)
+    screen.title('Hexagon Grid - Physics Demo')
+    # drawing turtles: bg draws hexagons once, t will draw moving balls
+    bg = turtle.Turtle()
+    bg.hideturtle()
+    bg.penup()
+    bg.speed('fastest')
+    # trail turtle: draws small rainbow dots behind the array
+    trail = turtle.Turtle()
+    trail.hideturtle()
+    trail.penup()
+    trail.speed('fastest')
+    trail.pensize(2)
+    t = turtle.Turtle()
+    t.hideturtle()
+    t.penup()
+    screen.tracer(0, 0)
+
+    # Cache screen half-size once to avoid calling window methods during
+    # scheduled callbacks (these can raise TclError if the window is closed).
+    try:
+        sw = screen.window_width() / 2
+        sh = screen.window_height() / 2
+    except Exception:
+        # fallback defaults
+        sw = 600
+        sh = 400
+
+    # visual settings
+    screen.bgcolor('black')
+    TRAIL_MAX = 120  # maximum trail points
+    trail_points = []  # store (x,y,stamp_id)
+
+    # Create static hexagon geometry (centers and original vertices)
+    effective_side = side + spacing
+    centers = hex_grid_centers(rows, cols, effective_side, orientation)
+    hex_polys = [hexagon_vertices(x, y, effective_side, orientation) for x, y in centers]
+
+    # Ball class
+    class Ball:
+        def __init__(self, x, y, vx=0, vy=0, r=6, color='red'):
+            self.x = x
+            self.y = y
+            self.vx = vx
+            self.vy = vy
+            self.r = r
+            self.color = color
+
+        def pos(self):
+            return (self.x, self.y)
+
+    # Point in polygon test (ray casting)
+    def point_in_poly(x, y, poly):
+        inside = False
+        n = len(poly)
+        for i in range(n):
+            xi, yi = poly[i]
+            xj, yj = poly[(i + 1) % n]
+            intersect = ((yi > y) != (yj > y)) and \
+                        (x < (xj - xi) * (y - yi) / (yj - yi + 1e-12) + xi)
+            if intersect:
+                inside = not inside
+        return inside
+
+    # Spawn balls inside each hexagon
+    # We'll move the whole array by a global offset (tx,ty).
+    # Initialize the translation and its velocity (tvx,tvy). We'll apply soft reflection on window edges.
+    tx = 0.0
+    ty = 0.0
+    tvx = random.choice([-1, 1]) * random.uniform(80.0, 140.0)
+    tvy = random.choice([-1, 1]) * random.uniform(60.0, 120.0)
+    tvx_target = tvx
+    tvy_target = tvy
+    # how quickly the global velocity moves toward the target after a bounce (larger = faster/less smooth)
+    vel_smooth = 6.0
+
+    # running flag to stop scheduling callbacks after shutdown
+    running = True
+
+    # compute grid bounds (local coords)
+    all_x = [p[0] for poly in hex_polys for p in poly]
+    all_y = [p[1] for poly in hex_polys for p in poly]
+    grid_min_x = min(all_x)
+    grid_max_x = max(all_x)
+    grid_min_y = min(all_y)
+    grid_max_y = max(all_y)
+
+    # Spawn balls inside each hexagon
+    balls = []
+    for poly in hex_polys:
+        for _ in range(balls_per_hex):
+            # bounding box
+            xs = [p[0] for p in poly]
+            ys = [p[1] for p in poly]
+            minx, maxx = min(xs), max(xs)
+            miny, maxy = min(ys), max(ys)
+            def point_to_edges_min_dist(px, py, polygon):
+                # return minimum distance from point to polygon edges
+                best = float('inf')
+                n = len(polygon)
+                for i in range(n):
+                    a = polygon[i]
+                    b = polygon[(i + 1) % n]
+                    # closest point on segment
+                    ax, ay = a
+                    bx, by = b
+                    dx = bx - ax
+                    dy = by - ay
+                    if dx == 0 and dy == 0:
+                        cx, cy = ax, ay
+                    else:
+                        tparm = ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)
+                        tparm = max(0.0, min(1.0, tparm))
+                        cx = ax + tparm * dx
+                        cy = ay + tparm * dy
+                    dist = math.hypot(px - cx, py - cy)
+                    if dist < best:
+                        best = dist
+                return best
+
+            for _attempt in range(800):
+                # tighter spawn margin to avoid starting too close to edges
+                margin = 12
+                rx = random.uniform(minx + margin, maxx - margin)
+                ry = random.uniform(miny + margin, maxy - margin)
+                if not point_in_poly(rx, ry, poly):
+                    continue
+                min_dist = point_to_edges_min_dist(rx, ry, poly)
+                if min_dist < 8 + 2:  # ball radius 6 + safety buffer
+                    continue
+                # smaller initial velocity to avoid immediate escape
+                balls.append(Ball(rx, ry, vx=random.uniform(-6, 6), vy=random.uniform(-3, 3), r=6,
+                                  color=random.choice(['#e63946', '#2a9d8f', '#f4a261', '#457b9d'])))
+                break
+
+    # Physics parameters
+    gravity = -400.0  # px/s^2 upward (flipped)
+    restitution = 0.86
+
+    last_t = time.time()
+    angle = 0.0
+    # physics optimization parameters
+    SUBSTEPS = 3
+    cell_size = 16  # spatial hash cell size (pixels)
+
+    def rotate_point(px, py, a):
+        ca = math.cos(a)
+        sa = math.sin(a)
+        return (px * ca - py * sa, px * sa + py * ca)
+
+    def hsv_to_rgb(h, s, v):
+        """Return RGB tuple 0-255 from HSV values in [0,1]."""
+        i = int(h * 6)
+        f = h * 6 - i
+        p = v * (1 - s)
+        q = v * (1 - f * s)
+        tcol = v * (1 - (1 - f) * s)
+        i = i % 6
+        if i == 0:
+            r, g, b = v, tcol, p
+        elif i == 1:
+            r, g, b = q, v, p
+        elif i == 2:
+            r, g, b = p, v, tcol
+        elif i == 3:
+            r, g, b = p, q, v
+        elif i == 4:
+            r, g, b = tcol, p, v
+        else:
+            r, g, b = v, p, q
+        return (int(r * 255), int(g * 255), int(b * 255))
+
+    # (click/ripple feature removed)
+
+    def edge_segment_velocity(x, y, ang_vel):
+        # For rotation about origin, v = omega x r = (-omega*y, omega*x)
+        return (-ang_vel * y, ang_vel * x)
+
+    def seg_point_to_segment(a, b, p):
+        # returns closest point on segment ab to p and distance
+        ax, ay = a
+        bx, by = b
+        px, py = p
+        dx = bx - ax
+        dy = by - ay
+        if dx == 0 and dy == 0:
+            return a, math.hypot(px - ax, py - ay)
+        tparm = ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)
+        tclamped = max(0.0, min(1.0, tparm))
+        cx = ax + tclamped * dx
+        cy = ay + tclamped * dy
+        return (cx, cy), math.hypot(px - cx, py - cy)
+
+    def update():
+        nonlocal last_t, angle, tx, ty, tvx, tvy, tvx_target, tvy_target, running
+        now = time.time()
+        dt = now - last_t
+        if dt <= 0:
+            if running:
+                screen.ontimer(update, 10)
+            return
+        last_t = now
+
+        # integrate with substeps for stability
+        sub_dt = dt / SUBSTEPS if SUBSTEPS > 0 else dt
+        for _s in range(SUBSTEPS):
+            if rotate:
+                angle += omega * sub_dt
+                # Prepare rotated polygons for collision
+                rot_polys = []
+                for poly in hex_polys:
+                    rot = [rotate_point(px, py, angle) for (px, py) in poly]
+                    rot_polys.append(rot)
+            else:
+                rot_polys = hex_polys
+
+            # build spatial hash for balls (to speed up pairwise checks)
+            buckets = {}
+            for idx, b in enumerate(balls):
+                cx = int(b.x // cell_size)
+                cy = int(b.y // cell_size)
+                buckets.setdefault((cx, cy), []).append(idx)
+
+            # integrate velocities and positions for each ball
+            for b in balls:
+                b.vy += gravity * sub_dt
+                b.x += b.vx * sub_dt
+                b.y += b.vy * sub_dt
+
+                # wall collisions
+                for poly in rot_polys:
+                    n = len(poly)
+                    for i in range(n):
+                        a = poly[i]
+                        bpt = poly[(i + 1) % n]
+                        closest, dist = seg_point_to_segment(a, bpt, (b.x, b.y))
+                        if dist < b.r - 0.01:
+                            # penetration — compute normal
+                            nx = b.x - closest[0]
+                            ny = b.y - closest[1]
+                            nd = math.hypot(nx, ny)
+                            if nd == 0:
+                                ex = bpt[0] - a[0]
+                                ey = bpt[1] - a[1]
+                                nx, ny = -ey, ex
+                                nd = math.hypot(nx, ny)
+                            nx /= nd
+                            ny /= nd
+
+                            # wall velocity at contact
+                            wx, wy = edge_segment_velocity(closest[0], closest[1], omega) if rotate else (0.0, 0.0)
+
+                            # relative velocity
+                            vrx = b.vx - wx
+                            vry = b.vy - wy
+                            vrel_n = vrx * nx + vry * ny
+                            if vrel_n < 0:
+                                vrx = vrx - (1 + restitution) * vrel_n * nx
+                                vry = vry - (1 + restitution) * vrel_n * ny
+                                b.vx = vrx + wx
+                                b.vy = vry + wy
+
+                            overlap = b.r - dist
+                            b.x += nx * overlap
+                            b.y += ny * overlap
+
+            # ball-ball collisions using spatial hash
+            for idx, bi in enumerate(balls):
+                cx = int(bi.x // cell_size)
+                cy = int(bi.y // cell_size)
+                # check neighbor buckets
+                for ox in (-1, 0, 1):
+                    for oy in (-1, 0, 1):
+                        key = (cx + ox, cy + oy)
+                        if key not in buckets:
+                            continue
+                        for j in buckets[key]:
+                            if j <= idx:
+                                continue
+                            bj = balls[j]
+                            dx = bj.x - bi.x
+                            dy = bj.y - bi.y
+                            d = math.hypot(dx, dy)
+                            if d == 0:
+                                dx = (random.random() - 0.5) * 1e-3
+                                dy = (random.random() - 0.5) * 1e-3
+                                d = math.hypot(dx, dy)
+                            min_dist = bi.r + bj.r
+                            if d < min_dist:
+                                nx = dx / d
+                                ny = dy / d
+                                overlap = min_dist - d
+                                bi.x -= nx * (overlap * 0.5)
+                                bi.y -= ny * (overlap * 0.5)
+                                bj.x += nx * (overlap * 0.5)
+                                bj.y += ny * (overlap * 0.5)
+
+                                vrx = bi.vx - bj.vx
+                                vry = bi.vy - bj.vy
+                                vrel = vrx * nx + vry * ny
+                                if vrel < 0:
+                                    e = restitution
+                                    jimp = -(1 + e) * vrel / 2.0
+                                    bi.vx += jimp * nx
+                                    bi.vy += jimp * ny
+                                    bj.vx -= jimp * nx
+                                    bj.vy -= jimp * ny
+
+            # optional: cap velocities to avoid explosion
+            for b2 in balls:
+                vmax = 1200.0
+                vmag = math.hypot(b2.vx, b2.vy)
+                if vmag > vmax:
+                    scale = vmax / vmag
+                    b2.vx *= scale
+                    b2.vy *= scale
+            # after substeps, render and schedule next update
+            # update global translation and handle soft bounces against screen edges
+            # predicted new translation (use cached sw/sh)
+            ntx = tx + tvx * sub_dt
+            nty = ty + tvy * sub_dt
+
+            # smoothly approach (or stay near) the target global velocity
+            tvx += (tvx_target - tvx) * min(1.0, vel_smooth * sub_dt)
+            tvy += (tvy_target - tvy) * min(1.0, vel_smooth * sub_dt)
+
+            # advance translation
+            tx += tvx * sub_dt
+            ty += tvy * sub_dt
+
+            # apply translation to rotated polygons for collision/rendering
+            transl_polys = []
+            for poly in rot_polys:
+                transl_polys.append([(x + tx, y + ty) for (x, y) in poly])
+
+            # Hard clamp translation so the entire grid stays in view with a border margin
+            border = 18  # pixels of visual border inside the viewport
+            # compute allowed tx range so grid fits within [-sw+border, sw-border]
+            min_tx = (-sw + border) - grid_min_x
+            max_tx = (sw - border) - grid_max_x
+            min_ty = (-sh + border) - grid_min_y
+            max_ty = (sh - border) - grid_max_y
+
+            clamped = False
+            if tx < min_tx:
+                tx = min_tx
+                # hit left edge -> move right
+                tvx = abs(tvx) * (0.98 + random.random() * 0.04)
+                tvx_target = tvx
+                clamped = True
+            if tx > max_tx:
+                tx = max_tx
+                # hit right edge -> move left
+                tvx = -abs(tvx) * (0.98 + random.random() * 0.04)
+                tvx_target = tvx
+                clamped = True
+            if ty < min_ty:
+                ty = min_ty
+                # hit bottom edge -> move up
+                tvy = abs(tvy) * (0.98 + random.random() * 0.04)
+                tvy_target = tvy
+                clamped = True
+            if ty > max_ty:
+                ty = max_ty
+                # hit top edge -> move down
+                tvy = -abs(tvy) * (0.98 + random.random() * 0.04)
+                tvy_target = tvy
+                clamped = True
+
+            # If we clamped, slightly nudge current velocity toward the target to stabilize
+            if clamped:
+                tvx += (tvx_target - tvx) * 0.2
+                tvy += (tvy_target - tvy) * 0.2
+
+            try:
+                # redraw hex background each frame so it's always visible
+                bg.clear()
+                colors = ('#9be7ff', '#58c1d6')
+                for i, poly in enumerate(transl_polys):
+                    col = colors[i % 2]
+                    bg.penup()
+                    # draw filled hex
+                    verts = poly
+                    bg.goto(verts[0])
+                    bg.pendown()
+                    bg.fillcolor(col)
+                    bg.begin_fill()
+                    for vx, vy in verts[1:]:
+                        bg.goto(vx, vy)
+                    bg.goto(verts[0])
+                    bg.end_fill()
+
+                # draw viewport border
+                bg.penup()
+                bg.pencolor('#222222')
+                bg.pensize(3)
+                bg.goto(-sw + border, -sh + border)
+                bg.pendown()
+                bg.goto(sw - border, -sh + border)
+                bg.goto(sw - border, sh - border)
+                bg.goto(-sw + border, sh - border)
+                bg.goto(-sw + border, -sh + border)
+                bg.penup()
+
+                # (click/ripple feature removed)
+
+                # draw rainbow trail at the grid center location (tx,ty)
+                # prepare color from hue that cycles over time using tx/ty
+                def hsv_to_rgb(h, s, v):
+                    # h in [0,1], s,v in [0,1]
+                    i = int(h * 6)
+                    f = h * 6 - i
+                    p = v * (1 - s)
+                    q = v * (1 - f * s)
+                    tcol = v * (1 - (1 - f) * s)
+                    i = i % 6
+                    if i == 0:
+                        r, g, b = v, tcol, p
+                    elif i == 1:
+                        r, g, b = q, v, p
+                    elif i == 2:
+                        r, g, b = p, v, tcol
+                    elif i == 3:
+                        r, g, b = p, q, v
+                    elif i == 4:
+                        r, g, b = tcol, p, v
+                    else:
+                        r, g, b = v, p, q
+                    return (int(r * 255), int(g * 255), int(b * 255))
+
+                # compute hue from angle or position for smooth rainbow
+                hue = ((tx + ty) * 0.002 + (time.time() * 0.1)) % 1.0
+                rcol, gcol, bcol = hsv_to_rgb(hue, 0.95, 0.95)
+                hexcol = '#%02x%02x%02x' % (rcol, gcol, bcol)
+
+                # place a small stamp at the grid center (tx,ty)
+                trail.color(hexcol)
+                trail.goto(tx, ty)
+                sid = trail.stamp()
+                trail_points.append((tx, ty, sid))
+
+                # trim old trail stamps
+                while len(trail_points) > TRAIL_MAX:
+                    _, _, old_sid = trail_points.pop(0)
+                    try:
+                        trail.clearstamp(old_sid)
+                    except Exception:
+                        pass
+
+                render(transl_polys)
+            except Exception:
+                # stop further callbacks and try to close the window cleanly
+                running = False
+                try:
+                    screen.bye()
+                except Exception:
+                    pass
+                return
+        # schedule next update once per outer update invocation
+        if running:
+            try:
+                screen.ontimer(update, 16)
+            except Exception:
+                running = False
+
+    def render(rot_polys):
+        try:
+            t.clear()
+        except Exception:
+            raise
+
+        # draw balls (positions already translated)
+        for b in balls:
+            try:
+                t.penup()
+                t.goto(b.x + tx, b.y + ty - b.r)
+                t.pendown()
+                t.fillcolor(b.color)
+                t.begin_fill()
+                t.circle(b.r)
+                t.end_fill()
+            except Exception:
+                # ignore individual draw errors; caller handles screen closure
+                pass
+
+        screen.update()
+
+    # start
+    last_t = time.time()
+    screen.ontimer(update, 16)
+    screen.mainloop()
+
+
+if __name__ == '__main__':
+    # Adjustable parameters
+    # Revert to smaller defaults to keep performance smooth
+    SIDE = 30  # side length in pixels (keep here so user can override)
+    COLS = 9
+    ROWS = 6
+    ORIENTATION = 'pointy'  # 'pointy' or 'flat'
+    SPACING = 0  # set >0 to add gaps between hexagons
+    FILL = True
+
+    # Toggle modes: set True to run the rotating-physics demo, False to draw static grid
+    RUN_PHYSICS = True
+
+    if RUN_PHYSICS:
+        run_physics_demo(rows=ROWS, cols=COLS, side=SIDE, orientation=ORIENTATION,
+                         spacing=SPACING, balls_per_hex=2, omega=0.6)
+    else:
+        draw_hex_grid(rows=ROWS, cols=COLS, side=SIDE, orientation=ORIENTATION, spacing=SPACING, fill=FILL)
