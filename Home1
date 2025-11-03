@@ -1,0 +1,219 @@
+import turtle
+import time
+
+# /Users/abrorabdusamiyev/Documents/Phyton_Stuff/homeworkturtle.py
+# Draw a "jumping" diagram (sequence of stick-figure poses along a parabolic trajectory)
+
+WIDTH, HEIGHT = 800, 600
+
+def setup():
+    screen = turtle.Screen()
+    screen.setup(WIDTH, HEIGHT)
+    screen.title("Jumping Diagram")
+    screen.bgcolor("white")
+    turtle.hideturtle()
+    turtle.speed(0)
+    turtle.tracer(0, 0)
+    return screen
+
+def draw_ground(y=-150):
+    t = turtle.Turtle()
+    t.hideturtle()
+    t.penup()
+    t.goto(-WIDTH//2, y)
+    t.pendown()
+    t.pensize(3)
+    t.color("#333333")
+    t.forward(WIDTH)
+    t.penup()
+
+def draw_parabola(points, color="#b0b0b0"):
+    t = turtle.Turtle()
+    t.hideturtle()
+    t.penup()
+    t.pensize(2)
+    t.color(color)
+    # dashed parabola
+    dash = 6
+    for i, (x, y) in enumerate(points):
+        if i == 0:
+            t.goto(x, y)
+            t.pendown()
+        else:
+            if (i // dash) % 2 == 0:
+                t.goto(x, y)
+            else:
+                t.penup()
+                t.goto(x, y)
+                t.pendown()
+    t.penup()
+
+def draw_stick_figure(x, y, scale=1.0, pose=0.0, color="#000000", t=None):
+    # pose: -1 (crouch/takeoff) .. 0 (midair neutral) .. +1 (landing legs forward)
+    # If a turtle is provided, reuse it (clear previous drawing); otherwise create a new one.
+    if t is None:
+        t = turtle.Turtle()
+    else:
+        t.clear()
+    t.hideturtle()
+    t.penup()
+    t.goto(x, y)
+    t.pendown()
+    t.pensize(max(1, int(2 * scale)))
+    t.color(color)
+
+    # head
+    head_r = 8 * scale
+    t.penup()
+    t.goto(x, y + head_r*2)
+    t.pendown()
+    t.circle(head_r)
+
+    # body
+    body_len = 28 * scale
+    t.penup()
+    t.goto(x, y + head_r*2)
+    t.pendown()
+    t.setheading(-90)
+    t.forward(body_len)
+
+    # arms: angle depends on pose (swinging)
+    arm_len = 20 * scale
+    arm_angle = 60 - 20 * pose  # change with pose
+    # left arm
+    t.penup()
+    t.goto(x, y + head_r*2 - body_len*0.35)
+    t.pendown()
+    t.setheading(180 + arm_angle)
+    t.forward(arm_len)
+    # right arm
+    t.penup()
+    t.goto(x, y + head_r*2 - body_len*0.35)
+    t.pendown()
+    t.setheading(-arm_angle)
+    t.forward(arm_len)
+
+    # legs: angle depends strongly on pose
+    leg_len = 28 * scale
+    leg_spread = 30 + 30 * pose
+    # left leg
+    t.penup()
+    t.goto(x, y + head_r*2 - body_len)
+    t.pendown()
+    t.setheading(270 + leg_spread)
+    t.forward(leg_len)
+    # right leg
+    t.penup()
+    t.goto(x, y + head_r*2 - body_len)
+    t.pendown()
+    t.setheading(270 - leg_spread)
+    t.forward(leg_len)
+def main():
+    screen = setup()
+    ground_y = -150
+    draw_ground(ground_y)
+
+    # define parabola of jump: x from left to right, y = ground + H * shape(t)
+    frames = 8
+    left_x = -260
+    right_x = 260
+    H = 180  # jump height
+    points = []
+    for i in range(frames):
+        t = i / (frames - 1)
+        x = left_x + (right_x - left_x) * t
+        # symmetric parabola highest at t=0.5
+        y = ground_y + H * (-4 * (t - 0.5) ** 2 + 1)
+        points.append((x, y))
+
+    # draw faint parabola path
+    draw_parabola(points, color="#d0d0d0")
+
+    # draw multiple stick figures along the path with varied pose and shading
+    for i, (x, y) in enumerate(points):
+        tnorm = i / (frames - 1)
+        # pose: start crouched (-1), mid jump 0, landing +1
+        pose = (tnorm - 0.5) * 2
+        # color shading: darker near middle
+        shade = int(80 + 175 * (1 - abs(tnorm - 0.5) * 2))
+        hexcol = "#{:02x}{:02x}{:02x}".format(shade, shade, shade)
+        scale = 1.0 - 0.25 * abs(tnorm - 0.5)
+        draw_stick_figure(x, y + 6, scale=scale, pose=pose, color=hexcol)
+
+    # label start and end
+    marker = turtle.Turtle()
+    marker.hideturtle()
+    marker.penup()
+    marker.goto(points[0][0], ground_y - 20)
+    marker.write("Start", align="center", font=("Arial", 12, "normal"))
+    marker.goto(points[-1][0], ground_y - 20)
+    marker.write("End", align="center", font=("Arial", 12, "normal"))
+
+    turtle.update()
+if __name__ == "__main__":
+    # animated looped jump (smooth, reuse turtles)
+    screen = setup()
+    ground_y = -150
+
+    # animation parameters (more frames for smoother motion)
+    frames = 16
+    left_x = -260
+    right_x = 260
+    H = 180  # jump height
+
+    # precompute trajectory points
+    points = []
+    for i in range(frames):
+        t = i / (frames - 1)
+        x = left_x + (right_x - left_x) * t
+        y = ground_y + H * (-4 * (t - 0.5) ** 2 + 1)
+        points.append((x, y))
+
+    # draw static elements once
+    draw_ground(ground_y)
+    draw_parabola(points, color="#d0d0d0")
+
+    # markers (static)
+    marker = turtle.Turtle()
+    marker.hideturtle()
+    marker.penup()
+    marker.goto(points[0][0], ground_y - 20)
+    marker.write("Start", align="center", font=("Arial", 12, "normal"))
+    marker.goto(points[-1][0], ground_y - 20)
+    marker.write("End", align="center", font=("Arial", 12, "normal"))
+
+    # precompute style for ghosts and create reusable turtles
+    ghosts = []
+    ghost_turtles = []
+    for i, (x, y) in enumerate(points):
+        tnorm = i / (frames - 1)
+        pose = (tnorm - 0.5) * 2
+        shade = int(100 + 120 * (1 - abs(tnorm - 0.5) * 2))
+        hexcol = "#{:02x}{:02x}{:02x}".format(shade, shade, shade)
+        scale = 1.0 - 0.25 * abs(tnorm - 0.5)
+        ghosts.append((x, y + 6, scale, pose, hexcol))
+        gt = turtle.Turtle()
+        gt.hideturtle()
+        gt.penup()
+        ghost_turtles.append(gt)
+
+    try:
+        while True:
+            # cycle through frames
+            for i in range(frames):
+                # draw/clear per-ghost using their dedicated turtles to avoid clearscreen
+                for j, (gx, gy, gscale, gpose, gcol) in enumerate(ghosts):
+                    gt = ghost_turtles[j]
+                    if j == i:
+                        draw_stick_figure(gx, gy, scale=gscale * 1.1, pose=gpose, color="#000000", t=gt)
+                    else:
+                        draw_stick_figure(gx, gy, scale=gscale, pose=gpose, color=gcol, t=gt)
+
+                turtle.update()
+                time.sleep(0.08)
+    except turtle.Terminator:
+        # window closed, exit gracefully
+        pass
+    except KeyboardInterrupt:
+        # allow Ctrl+C to stop the program cleanly
+        pass
